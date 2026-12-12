@@ -1,4 +1,4 @@
-"""Profile link analyzer for GitHub, LeetCode, and LinkedIn."""
+"""Profile link analyzer for GitHub, GitHub Profile README, Portfolio, LeetCode, and LinkedIn."""
 
 from __future__ import annotations
 
@@ -6,11 +6,49 @@ import asyncio
 import re
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 from bs4 import BeautifulSoup
 
 from app.config import settings
+from app.llm_client import llm_client
+
+SKILL_BUCKETS: dict[str, list[str]] = {
+    "languages": ["Python", "JavaScript", "TypeScript", "Java", "C++", "C", "Go", "Rust", "SQL", "HTML5", "CSS3", "Kotlin"],
+    "frontend": ["React.js", "React", "Next.js", "Vue.js", "Angular", "Vite", "Tailwind CSS", "Bootstrap", "React Native"],
+    "backend": ["Flask", "FastAPI", "Django", "Node.js", "Express.js", "Spring Boot", "REST APIs", "GraphQL"],
+    "databases": ["PostgreSQL", "MySQL", "SQLite", "MongoDB", "Redis", "Supabase", "SQLAlchemy"],
+    "ai_automation": ["Generative AI", "LLMs", "Gemini API", "OpenAI API", "LangChain", "RAG", "Pytest", "Appium", "Selenium", "Playwright"],
+    "tools": ["Git", "GitHub", "Docker", "Kubernetes", "AWS", "Postman", "VS Code", "Render", "Netlify", "Vercel"],
+}
+
+
+def _extract_skills_from_text(text: str) -> dict[str, str]:
+    low = (text or "").lower()
+    out: dict[str, str] = {}
+    for bucket, candidates in SKILL_BUCKETS.items():
+        found: list[str] = []
+        for skill in candidates:
+            pat = rf"(?<![a-z0-9]){re.escape(skill.lower())}(?![a-z0-9])"
+            if re.search(pat, low):
+                norm = "React.js" if skill == "React" else skill
+                if norm not in found:
+                    found.append(norm)
+        if found:
+            out[bucket] = ", ".join(found)
+    return out
+
+
+def _merge_skill_dicts(*dicts: dict[str, str]) -> dict[str, str]:
+    merged: dict[str, list[str]] = {k: [] for k in SKILL_BUCKETS}
+    for d in dicts:
+        for k in SKILL_BUCKETS:
+            for item in str(d.get(k) or "").split(","):
+                s = item.strip()
+                if s and s.lower() not in {x.lower() for x in merged[k]}:
+                    merged[k].append(s)
+    return {k: ", ".join(v) for k, v in merged.items() if v}
 
 
 def _fmt_month_year(iso_str: str | None) -> str:
@@ -24,53 +62,72 @@ def _fmt_month_year(iso_str: str | None) -> str:
 
 
 def _extract_username(url_or_handle: str, domain_hint: str) -> str:
-    raw = (url_or_handle or "").strip().rstrip("/")
+    raw = (url_or_handle or "").strip()
     if not raw:
         return ""
-    if domain_hint in raw.lower():
-        parts = [p for p in raw.split("/") if p]
-        return parts[-1] if parts else ""
-    return raw.lstrip("@")
+    if "://" in raw or domain_hint in raw.lower():
+        parsed = urlparse(raw if "://" in raw else f"https://{raw}")
+        parts = [p for p in parsed.path.split("/") if p]
+        if not parts:
+            return ""
+        if domain_hint == "leetcode.com" and parts[0].lower() in ("u", "profile") and len(parts) >= 2:
+            return parts[1]
+        return parts[0]
+    return raw.lstrip("@").split("?")[0].split("/")[0]
 
 
 async def analyze_github(url_or_user: str) -> dict[str, Any]:
     username = _extract_username(url_or_user, "github.com")
     if not username:
-        return {"ok": False, "projects": [], "languages": []}
+        return {"ok": False, "projects": [], "languages": [], "raw_text": ""}
 
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "ResumeBuilderAgent/1.0",
-    }
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": "ResumeBuilderAgent/1.0"}
     if settings.github_pat:
         headers["Authorization"] = f"Bearer {settings.github_pat}"
 
     async with httpx.AsyncClient(headers=headers, timeout=12.0, follow_redirects=True) as client:
-        u_resp = await client.get(f"https://api.github.com/users/{username}")
-        if u_resp.status_code == 403 and not settings.github_pat:
+        u_resp, readme_main, readme_master = await asyncio.gather(
+            client.get(f"https://api.github.com/users/{username}"),
+            client.get(f"https://raw.githubusercontent.com/{username}/{username}/main/README.md"),
+            client.get(f"https://raw.githubusercontent.com/{username}/{username}/master/README.md"),
+            return_exceptions=True,
+        )
+        readme_text = ""
+        for rm in (readme_main, readme_master):
+            if not isinstance(rm, Exception) and rm.status_code == 200:
+                readme_text = rm.text[:6000]
+                break
+
+        if isinstance(u_resp, Exception) or (u_resp.status_code == 403 and not settings.github_pat):
             html_u = await client.get(
                 f"https://github.com/{username}?tab=repositories",
                 headers={"Accept": "text/html,application/xhtml+xml", "User-Agent": "Mozilla/5.0"},
             )
             if html_u.status_code != 200:
-                return {"ok": False, "error": f"GitHub '{username}' unavailable ({html_u.status_code}).", "projects": [], "languages": []}
+                return {"ok": False, "error": f"GitHub '{username}' unavailable.", "projects": [], "languages": [], "raw_text": readme_text}
             soup = BeautifulSoup(html_u.text, "html.parser")
             name_el = soup.select_one("span.p-name")
             loc_el = soup.select_one("li[itemprop='homeLocation'] span.p-label")
+            url_el = soup.select_one("li[itemprop='url'] a")
             projects: list[dict[str, Any]] = []
             langs: list[str] = []
-            for li in soup.select("#user-repositories-list li")[:10]:
+            corpus = [readme_text]
+            for li in soup.select("#user-repositories-list li")[:15]:
                 if "fork" in (li.get_text(" ", strip=True).lower()[:80]):
                     continue
                 a = li.select_one("h3 a")
                 if not a:
                     continue
                 r_name = a.get_text(strip=True)
+                if r_name.lower() == username.lower():
+                    continue
                 desc_el = li.select_one("p[itemprop='description']")
+                desc = desc_el.get_text(strip=True) if desc_el else ""
                 lang_el = li.select_one("span[itemprop='programmingLanguage']")
                 lang = lang_el.get_text(strip=True) if lang_el else ""
                 if lang and lang not in langs:
                     langs.append(lang)
+                corpus.append(f"{r_name} {lang} {desc}")
                 time_el = li.select_one("relative-time")
                 dt_label = _fmt_month_year(time_el.get("datetime")) if time_el else "2026"
                 projects.append({
@@ -80,7 +137,7 @@ async def analyze_github(url_or_user: str) -> dict[str, Any]:
                     "stack": lang or "Software Engineering",
                     "url": f"https://github.com/{username}/{r_name}",
                     "demo": "",
-                    "bullets": [desc_el.get_text(strip=True) if desc_el else f"Engineered {r_name} software application."],
+                    "bullets": [desc or f"Engineered {r_name} software application."],
                 })
                 if len(projects) >= 5:
                     break
@@ -90,13 +147,14 @@ async def analyze_github(url_or_user: str) -> dict[str, Any]:
                 "location": loc_el.get_text(strip=True) if loc_el else "",
                 "github": f"https://github.com/{username}",
                 "github_short": f"github.com/{username}",
-                "portfolio": "",
+                "portfolio": url_el.get("href", "") if url_el else "",
                 "languages": langs,
                 "projects": projects,
+                "raw_text": "\n".join(corpus),
             }
 
         if u_resp.status_code != 200:
-            return {"ok": False, "error": f"GitHub user '{username}' not found ({u_resp.status_code}).", "projects": [], "languages": []}
+            return {"ok": False, "error": f"GitHub user '{username}' not found ({u_resp.status_code}).", "projects": [], "languages": [], "raw_text": readme_text}
 
         u = u_resp.json()
         r_resp = await client.get(f"https://api.github.com/users/{username}/repos?sort=pushed&per_page=15")
@@ -104,8 +162,9 @@ async def analyze_github(url_or_user: str) -> dict[str, Any]:
 
     projects = []
     langs = []
+    corpus = [readme_text, u.get("bio") or ""]
     for repo in repos:
-        if repo.get("fork"):
+        if repo.get("fork") or (repo.get("name") or "").lower() == username.lower():
             continue
         lang = repo.get("language")
         if lang and lang not in langs:
@@ -114,6 +173,8 @@ async def analyze_github(url_or_user: str) -> dict[str, Any]:
         p_date = _fmt_month_year(repo.get("pushed_at"))
         date_label = c_date if c_date == p_date or not p_date else f"{c_date} – {p_date}"
         desc = (repo.get("description") or f"Developed {repo['name']} software project.").strip()
+        topics = " ".join(repo.get("topics") or [])
+        corpus.append(f"{repo['name']} {lang or ''} {topics} {desc}")
         projects.append({
             "id": repo["name"].lower().replace("-", "_").replace(" ", "_")[:24],
             "name": repo["name"].replace("-", " ").replace("_", " ").title(),
@@ -135,7 +196,33 @@ async def analyze_github(url_or_user: str) -> dict[str, Any]:
         "portfolio": u.get("blog") or "",
         "languages": langs,
         "projects": projects,
+        "raw_text": "\n".join(corpus),
     }
+
+
+async def analyze_portfolio(url: str) -> dict[str, Any]:
+    clean = (url or "").strip()
+    if not clean:
+        return {"ok": False, "raw_text": ""}
+    if "://" not in clean:
+        clean = f"https://{clean}"
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+            resp = await client.get(clean, headers={"User-Agent": "Mozilla/5.0"})
+            if resp.status_code != 200:
+                return {"ok": False, "raw_text": ""}
+            soup = BeautifulSoup(resp.text, "html.parser")
+            text = " ".join(soup.get_text(" ").split())[:6000]
+            email_m = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", text)
+            phone_m = re.search(r"(?:\+91[\s-]?)?[6-9]\d{9}\b", text)
+            return {
+                "ok": True,
+                "email": email_m.group(0) if email_m else "",
+                "phone": phone_m.group(0) if phone_m else "",
+                "raw_text": text,
+            }
+    except Exception:
+        return {"ok": False, "raw_text": ""}
 
 
 async def analyze_leetcode(url_or_user: str) -> dict[str, Any]:
@@ -149,9 +236,7 @@ async def analyze_leetcode(url_or_user: str) -> dict[str, Any]:
         username
         profile { realName ranking }
         languageProblemCount { languageName problemsSolved }
-        submitStats {
-          acSubmissionNum { difficulty count }
-        }
+        submitStats { acSubmissionNum { difficulty count } }
       }
     }
     """
@@ -209,32 +294,69 @@ async def analyze_linkedin(url: str) -> dict[str, Any]:
         "ok": False,
         "linkedin": clean,
         "linkedin_short": short,
-        "note": "LinkedIn login wall restricts automated scraping; URL saved. Paste/type internship, skills, or certifications directly.",
+        "note": "LinkedIn blocks automated scraping — paste your LinkedIn About/Experience text below to auto-extract it, or enter manually.",
     }
 
 
-async def analyze_all_links(github: str = "", linkedin: str = "", leetcode: str = "", portfolio: str = "") -> dict[str, Any]:
-    gh_res, lc_res, li_res = await asyncio.gather(
+async def analyze_all_links(
+    github: str = "",
+    linkedin: str = "",
+    leetcode: str = "",
+    portfolio: str = "",
+    pasted_text: str = "",
+) -> dict[str, Any]:
+    gh_res, lc_res, li_res, pf_res = await asyncio.gather(
         analyze_github(github),
         analyze_leetcode(leetcode),
         analyze_linkedin(linkedin),
+        analyze_portfolio(portfolio),
     )
-    merged_langs: list[str] = []
-    for lang in (gh_res.get("languages") or []) + (lc_res.get("languages") or []):
-        if lang and lang not in merged_langs:
-            merged_langs.append(lang)
+    resolved_portfolio = portfolio or gh_res.get("portfolio") or ""
+    if not pf_res.get("ok") and resolved_portfolio and resolved_portfolio != portfolio:
+        pf_res = await analyze_portfolio(resolved_portfolio)
+
+    combined_text = "\n".join([
+        gh_res.get("raw_text") or "",
+        pf_res.get("raw_text") or "",
+        li_res.get("headline") or "",
+        pasted_text or "",
+    ])
+    extracted_skills = _extract_skills_from_text(combined_text)
+    gh_langs = {"languages": ", ".join((gh_res.get("languages") or []) + (lc_res.get("languages") or []))}
+    skills = _merge_skill_dicts(gh_langs, extracted_skills)
+
+    # Optional LLM extraction if user pasted LinkedIn / resume text
+    pasted_extracted: dict[str, Any] = {}
+    if (pasted_text or "").strip() and llm_client.is_configured():
+        prompt = f"""Extract structured resume fields ONLY from this text (do not invent anything).
+Text:
+{pasted_text[:4500]}
+
+Return JSON with optional keys:
+{{"name":"","email":"","phone":"","location":"","education":[{{"institution":"","degree":"","year":""}}],"internship":{{"company":"","role":"","location":"","duration":"","bullets":[""]}},"certifications":"","achievements":""}}"""
+        res = await llm_client.complete_json(prompt)
+        if isinstance(res, dict):
+            pasted_extracted = res
 
     return {
-        "name": gh_res.get("name") or lc_res.get("real_name") or "",
-        "location": gh_res.get("location") or "",
+        "name": pasted_extracted.get("name") or gh_res.get("name") or lc_res.get("real_name") or "",
+        "email": pasted_extracted.get("email") or pf_res.get("email") or "",
+        "phone": pasted_extracted.get("phone") or pf_res.get("phone") or "",
+        "location": pasted_extracted.get("location") or gh_res.get("location") or "",
         "github": gh_res.get("github") or github,
         "github_short": gh_res.get("github_short") or "",
         "linkedin": li_res.get("linkedin") or linkedin,
         "linkedin_short": li_res.get("linkedin_short") or "",
-        "portfolio": gh_res.get("portfolio") or portfolio,
-        "languages": ", ".join(merged_langs),
+        "portfolio": resolved_portfolio,
+        "skills": skills,
+        "languages": skills.get("languages", ""),
         "projects": gh_res.get("projects") or [],
+        "education": pasted_extracted.get("education") or [],
+        "internship": pasted_extracted.get("internship") or {},
+        "certifications": pasted_extracted.get("certifications") or "",
+        "achievements": pasted_extracted.get("achievements") or lc_res.get("achievement_hint") or "",
         "leetcode": lc_res,
+        "portfolio_ok": bool(pf_res.get("ok")),
+        "github_ok": bool(gh_res.get("ok")),
         "linkedin_status": li_res,
-        "achievement_hint": lc_res.get("achievement_hint") or "",
     }

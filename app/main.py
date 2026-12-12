@@ -33,6 +33,7 @@ class AnalyzeLinksRequest(BaseModel):
     linkedin: str = ""
     leetcode: str = ""
     portfolio: str = ""
+    pasted_text: str = ""
 
 
 class GenerateResumeRequest(BaseModel):
@@ -73,6 +74,7 @@ async def api_analyze_links(req: AnalyzeLinksRequest) -> dict[str, Any]:
         linkedin=req.linkedin,
         leetcode=req.leetcode,
         portfolio=req.portfolio,
+        pasted_text=req.pasted_text,
     )
 
 

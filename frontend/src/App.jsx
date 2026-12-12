@@ -53,6 +53,7 @@ const INITIAL_FORM = {
 
 export default function App() {
   const [form, setForm] = useState(INITIAL_FORM);
+  const [pastedText, setPastedText] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [mobileView, setMobileView] = useState("builder"); // "builder" | "preview"
@@ -74,30 +75,50 @@ export default function App() {
           linkedin: form.linkedin,
           leetcode: form.leetcode,
           portfolio: form.portfolio,
+          pasted_text: pastedText,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Failed to analyze links");
 
+      const incomingSkills = data.skills || {};
+      const incomingEdu = Array.isArray(data.education) ? data.education.filter((e) => e.institution && e.degree) : [];
+      const incomingInt = data.internship || {};
+      const hasCurrentEdu = form.education.some((e) => e.institution.trim() && e.degree.trim());
+
       setForm((prev) => ({
         ...prev,
         name: prev.name || data.name || "",
+        email: prev.email || data.email || "",
+        phone: prev.phone || data.phone || "",
         location: prev.location || data.location || "",
         github: data.github || prev.github,
         linkedin: data.linkedin || prev.linkedin,
         portfolio: prev.portfolio || data.portfolio || "",
+        education: !hasCurrentEdu && incomingEdu.length ? incomingEdu : prev.education,
         skills: {
-          ...prev.skills,
-          languages: prev.skills.languages || data.languages || "",
+          languages: prev.skills.languages || incomingSkills.languages || data.languages || "",
+          frontend: prev.skills.frontend || incomingSkills.frontend || "",
+          backend: prev.skills.backend || incomingSkills.backend || "",
+          databases: prev.skills.databases || incomingSkills.databases || "",
+          ai_automation: prev.skills.ai_automation || incomingSkills.ai_automation || "",
+          tools: prev.skills.tools || incomingSkills.tools || "",
         },
+        internship:
+          !prev.internship.company && incomingInt.company
+            ? { ...prev.internship, ...incomingInt, bullets: incomingInt.bullets?.length ? incomingInt.bullets : [""] }
+            : prev.internship,
         projects: prev.projects.length ? prev.projects : data.projects || [],
-        achievements: prev.achievements || data.achievement_hint || "",
+        certifications: prev.certifications || data.certifications || "",
+        achievements: prev.achievements || data.achievements || "",
       }));
 
       const notes = [];
-      if (data.projects?.length) notes.push(`${data.projects.length} GitHub projects imported`);
+      if (data.github_ok) notes.push(`GitHub: ${data.projects?.length || 0} projects`);
+      if (data.portfolio_ok) notes.push("Portfolio parsed");
       if (data.leetcode?.ok) notes.push(`LeetCode: ${data.leetcode.total_solved} solved`);
-      if (data.linkedin_status?.note) notes.push(data.linkedin_status.note);
+      else if (form.leetcode.trim() && data.leetcode?.error) notes.push(data.leetcode.error);
+      if (data.linkedin_status?.note && !pastedText.trim()) notes.push(data.linkedin_status.note);
       setStatusMsg(notes.join(" • ") || "Links analyzed.");
     } catch (e) {
       setErrorMsg(e.message || "Error analyzing links.");
@@ -269,6 +290,13 @@ export default function App() {
                 />
               </div>
             </div>
+            <textarea
+              rows={2}
+              placeholder="Optional: LinkedIn blocks scraping — paste your LinkedIn About / Experience / Education text here and click Analyze Links to auto-fill everything"
+              value={pastedText}
+              onChange={(e) => setPastedText(e.target.value)}
+              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+            />
           </section>
 
           {/* 2. Target Role, Career Objective & Identity */}
