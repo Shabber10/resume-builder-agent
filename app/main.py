@@ -47,6 +47,7 @@ class GenerateResumeRequest(BaseModel):
     portfolio: str = ""
     credly: str = ""
     target_role: str = "Software Developer"
+    tailor_mode: str = "jd"  # "jd" | "general"
     job_description: str = ""
     objective: str = ""
     education: list[dict[str, str]]

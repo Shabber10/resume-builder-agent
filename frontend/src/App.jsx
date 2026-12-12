@@ -28,6 +28,7 @@ const INITIAL_FORM = {
   portfolio: "",
   credly: "",
   target_role: "Full Stack / AI Developer",
+  tailor_mode: "jd",
   job_description: "",
   objective: "",
   education: [{ institution: "", degree: "", year: "2022 – 2026" }],
@@ -61,6 +62,7 @@ export default function App() {
   const [errorMsg, setErrorMsg] = useState("");
   const [pdfUrl, setPdfUrl] = useState("");
   const [pdfFilename, setPdfFilename] = useState("");
+  const [matchedKeywords, setMatchedKeywords] = useState([]);
 
   async function handleAnalyzeLinks() {
     setAnalyzing(true);
@@ -137,6 +139,10 @@ export default function App() {
       setErrorMsg("Full Name is required.");
       return;
     }
+    if (form.tailor_mode === "jd" && !form.job_description.trim()) {
+      setErrorMsg("Please paste the Job Description (JD) to tailor your resume, or switch to 'General Resume (No JD)'.");
+      return;
+    }
     if (validEdu.length === 0) {
       setErrorMsg("Education is mandatory — please enter your Institution and Degree.");
       return;
@@ -153,6 +159,7 @@ export default function App() {
       if (!res.ok) throw new Error(data.detail || "Resume generation failed.");
       setPdfUrl(`${data.pdf_url}?t=${Date.now()}`);
       setPdfFilename(data.pdf_filename);
+      setMatchedKeywords(data.matched_keywords || []);
       if (!form.objective.trim() && data.objective) {
         setForm((prev) => ({ ...prev, objective: data.objective }));
       }
@@ -299,11 +306,33 @@ export default function App() {
             />
           </section>
 
-          {/* 2. Target Role, Career Objective & Identity */}
+          {/* 2. Target Role, JD Mode & Career Objective */}
           <section className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs space-y-4">
-            <div className="flex items-center gap-2">
-              <User className="h-4 w-4 text-indigo-600" />
-              <h2 className="font-display text-sm font-bold text-slate-900">2. Identity, Target Role &amp; Career Objective</h2>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <User className="h-4 w-4 text-indigo-600" />
+                <h2 className="font-display text-sm font-bold text-slate-900">2. Identity, Mode &amp; Target Job Description</h2>
+              </div>
+              <div className="inline-flex rounded-xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, tailor_mode: "jd" })}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition ${
+                    form.tailor_mode === "jd" ? "bg-indigo-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Tailor to JD
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, tailor_mode: "general" })}
+                  className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition ${
+                    form.tailor_mode === "general" ? "bg-indigo-600 text-white shadow-xs" : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  General (No JD)
+                </button>
+              </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
@@ -343,13 +372,21 @@ export default function App() {
                 className="sm:col-span-2 px-3 py-2 text-xs rounded-xl border border-slate-300"
               />
             </div>
-            <textarea
-              rows={2}
-              placeholder="Optional: Paste Target Job Description (JD) to tailor Career Objective..."
-              value={form.job_description}
-              onChange={(e) => setForm({ ...form, job_description: e.target.value })}
-              className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
-            />
+            {form.tailor_mode === "jd" && (
+              <div>
+                <label className="block text-xs font-semibold text-indigo-700 mb-1">
+                  Job Description (JD) * — Agent ranks projects &amp; skills to match this JD
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  placeholder="Paste the full Job Description here (responsibilities, required skills, tech stack)..."
+                  value={form.job_description}
+                  onChange={(e) => setForm({ ...form, job_description: e.target.value })}
+                  className="w-full px-3 py-2 text-xs rounded-xl border border-indigo-300 bg-indigo-50/30 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                />
+              </div>
+            )}
             <textarea
               rows={2}
               placeholder="Career Objective (leave blank to auto-generate cleanly from your role, skills & education)"
@@ -659,6 +696,20 @@ export default function App() {
                 </a>
               )}
             </div>
+            {matchedKeywords.length > 0 && (
+              <div className="mb-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
+                <div className="text-[11px] font-semibold text-emerald-900 mb-1.5">
+                  JD Keywords Matched ({matchedKeywords.length})
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {matchedKeywords.map((kw) => (
+                    <span key={kw} className="rounded-md bg-white border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      {kw}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
             {pdfUrl ? (
               <iframe
                 src={pdfUrl}

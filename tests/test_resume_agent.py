@@ -37,6 +37,8 @@ def test_generate_one_page_ats_pdf():
             "github": "https://github.com/priya",
             "linkedin": "https://linkedin.com/in/priya",
             "target_role": "Full Stack Developer",
+            "tailor_mode": "jd",
+            "job_description": "Looking for a Full Stack Developer with Python, FastAPI, React.js, PostgreSQL, and SQL experience.",
             "education": [
                 {
                     "institution": "Parul University",
