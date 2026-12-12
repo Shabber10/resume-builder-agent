@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>{{ name }} — Resume</title>
+  <style>
+    @page {
+      size: A4;
+      margin: 8.5mm 12mm;
+    }
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+    body {
+      font-family: Arial, Helvetica, sans-serif;
+      font-size: 9.8pt;
+      line-height: 1.26;
+      color: #000000;
+      background: #ffffff;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 8px;
+    }
+    h1 {
+      font-size: 20pt;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      color: #000000;
+      margin-bottom: 3px;
+    }
+    .contact {
+      font-size: 9pt;
+      color: #000000;
+      line-height: 1.35;
+    }
+    .contact a {
+      color: #000000;
+      text-decoration: underline;
+    }
+    section {
+      margin-bottom: 7px;
+    }
+    h2 {
+      font-size: 11pt;
+      font-weight: 700;
+      color: #000000;
+      border-bottom: 1px solid #000000;
+      padding-bottom: 1.5px;
+      margin-bottom: 4px;
+    }
+    .objective {
+      font-size: 9.6pt;
+      text-align: justify;
+    }
+    .row-between {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    .edu-item {
+      margin-bottom: 2.5px;
+    }
+    .edu-school {
+      font-weight: 700;
+      font-size: 9.8pt;
+    }
+    .edu-degree {
+      font-size: 9.4pt;
+    }
+    .skills-list p {
+      font-size: 9.5pt;
+      margin-bottom: 1.5px;
+    }
+    .item {
+      margin-bottom: 4.5px;
+    }
+    .item-title {
+      font-weight: 700;
+      font-size: 9.8pt;
+    }
+    .item-date {
+      font-size: 9.3pt;
+      color: #000000;
+    }
+    ul {
+      padding-left: 16px;
+      margin-top: 2px;
+    }
+    li {
+      margin-bottom: 1.5px;
+      font-size: 9.5pt;
+      text-align: justify;
+    }
+    .proj-links {
+      font-size: 9pt;
+      margin-top: 1px;
+    }
+    .proj-links a {
+      color: #000000;
+      text-decoration: underline;
+    }
+    .cert-line {
+      font-size: 9.4pt;
+      margin-bottom: 1.5px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>{{ name }}</h1>
+    <div class="contact">
+      {% if email %}<a href="mailto:{{ email }}">{{ email }}</a>{% endif %}
+      {% if linkedin_short %} &nbsp;|&nbsp; <a href="{{ linkedin }}">{{ linkedin_short }}</a>{% endif %}
+      {% if github_short %} &nbsp;|&nbsp; <a href="{{ github }}">{{ github_short }}</a>{% endif %}
+      {% if phone or location %}<br />{{ phone }}{% if phone and location %} &nbsp;|&nbsp; {% endif %}{{ location }}{% endif %}
+    </div>
+  </header>
+
+  <section>
+    <h2>Career Objective</h2>
+    <p class="objective">{{ objective }}</p>
+  </section>
+
+  <section>
+    <h2>Education</h2>
+    {% for edu in education %}
+    <div class="edu-item">
+      <div class="row-between">
+        <span class="edu-school">{{ edu.institution }}</span>
+        <span class="item-date">{{ edu.year }}</span>
+      </div>
+      <div class="edu-degree">{{ edu.degree }}</div>
+    </div>
+    {% endfor %}
+  </section>
+
+  {% if skill_rows %}
+  <section>
+    <h2>Technical Skills</h2>
+    <div class="skills-list">
+      {% for label, items in skill_rows %}
+      <p><strong>{{ label }}:</strong> {{ items }}</p>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if internship and (internship.company or internship.role) %}
+  <section>
+    <h2>Internship Experience</h2>
+    <div class="item">
+      <div class="row-between">
+        <span class="item-title">{{ internship.company }}{% if internship.role %} – {{ internship.role }}{% endif %}{% if internship.location %} | {{ internship.location }}{% endif %}</span>
+        <span class="item-date">{{ internship.duration }}</span>
+      </div>
+      {% if internship.bullets %}
+      <ul>
+        {% for b in internship.bullets %}
+        <li>{{ b }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
+
+  {% if projects %}
+  <section>
+    <h2>Projects</h2>
+    {% for proj in projects %}
+    <div class="item">
+      <div class="row-between">
+        <span class="item-title">{{ proj.name }}</span>
+        <span class="item-date">{{ proj.date }}</span>
+      </div>
+      {% if proj.bullets %}
+      <ul>
+        {% for b in proj.bullets %}
+        <li>{{ b }}</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      {% if proj.url or proj.demo %}
+      <div class="proj-links">
+        {% if proj.url %}<strong>GitHub:</strong> <a href="{{ proj.url }}">{{ proj.url }}</a>{% endif %}
+        {% if proj.url and proj.demo %} &nbsp;|&nbsp; {% endif %}
+        {% if proj.demo %}<strong>Live Demo:</strong> <a href="{{ proj.demo }}">{{ proj.demo }}</a>{% endif %}
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  {% if certifications or credly %}
+  <section id="sec-certs">
+    <h2>Certifications</h2>
+    <p class="cert-line">{{ certifications }}{% if certifications and credly %} &nbsp;|&nbsp; {% endif %}{% if credly %}<strong>Verified Badges:</strong> {{ credly }}{% endif %}</p>
+  </section>
+  {% endif %}
+
+  {% if achievements or portfolio %}
+  <section id="sec-ach">
+    <h2>Achievements</h2>
+    <p class="cert-line">{{ achievements }}{% if achievements and portfolio %} &nbsp;|&nbsp; {% endif %}{% if portfolio %}<strong>Portfolio:</strong> {{ portfolio }}{% endif %}</p>
+  </section>
+  {% endif %}
+</body>
+</html>
